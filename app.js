@@ -220,10 +220,10 @@
 
     // バナー
     var banner = $('banner');
-    banner.className = 'banner ' + (r.status === 'open' ? 'banner-ok' : (r.status === 'unknown' ? 'banner-warn' : 'banner-alert'));
+    banner.className = 'banner ' + (r.status === 'open' ? (r.closingSoon ? 'banner-warn' : 'banner-ok') : (r.status === 'unknown' ? 'banner-warn' : 'banner-alert'));
     var head = when.isNow ? '' : H.formatJst(when.date, true) + ' の予定 → ';
     if (when.isNow && r.status === 'closed_day') r.title = '今日は定休日です';
-    banner.innerHTML = '<strong>' + (r.status === 'open' ? '' : '⚠ ') + esc(head + r.title) + '</strong>' + esc(r.message);
+    banner.innerHTML = '<strong>' + (r.status === 'open' && !r.closingSoon ? '' : '⚠ ') + esc(head + r.title) + '</strong>' + esc(r.message);
     show(banner, true);
 
     // お店の情報
@@ -243,7 +243,7 @@
     addMarker(p, '!', r.status === 'open' ? '#188038' : '#d93025');
     if (state.map) { state.map.setCenter({ lat: p.lat, lng: p.lng }); state.map.setZoom(16); }
 
-    if (r.status === 'open') { show($('alts'), false); return; }
+    if (r.status === 'open' && !r.closingSoon) { show($('alts'), false); return; }
     loadAlternatives(p, when);
   }
 
@@ -306,7 +306,7 @@
     var origin = { lat: shop.lat, lng: shop.lng };
     var pool = list.filter(function (q) {
       return q.id !== shop.id && state.dismissed.indexOf(q.id) < 0 &&
-        H.judge(q, when.date, new Date()).status === 'open';
+        (function (j) { return j.status === 'open' && !(j.closingSoon && j.closingSoon <= 30); })(H.judge(q, when.date, new Date()));
     }).map(function (q) {
       var m = H.distanceMeters(origin, q);
       return { place: q, meters: m, minutes: H.estimateMinutes(m, travel),
@@ -526,6 +526,76 @@
     });
   }
 
+  // ===== お気に入りをほかの端末に送る（リンクにIDと名前を入れる） =====
+  function b64urlEncode(str) {
+    var bytes = new TextEncoder().encode(str), bin = '';
+    bytes.forEach(function (b) { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64urlDecode(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function shareUrl() {
+    var data = state.favs.map(function (f) { return f.demo ? [f.id, f.name, 1] : [f.id, f.name]; });
+    return location.href.split('#')[0] + '#favs=' + b64urlEncode(JSON.stringify(data));
+  }
+  function openShare() {
+    var box = $('shareBox');
+    if (!state.favs.length) { box.innerHTML = '<p class="small">お気に入りがまだありません。</p>'; show(box, true); return; }
+    var url = shareUrl();
+    box.innerHTML = '<p class="small">このリンクをもう一方の端末で開くと、お気に入り' + state.favs.length + '件が追加されます（今あるお気に入りは消えません）。</p>' +
+      '<input id="shareUrl" type="text" readonly>' +
+      '<div class="actions"><button type="button" id="copyShare" class="primary">リンクをコピー</button>' +
+      (navigator.share ? '<button type="button" id="nativeShare">共有…（AirDrop・LINEなど）</button>' : '') + '</div>' +
+      '<p id="shareMsg" class="small"></p>';
+    $('shareUrl').value = url;
+    $('copyShare').addEventListener('click', function () {
+      var done = function () { $('shareMsg').textContent = 'コピーしました。メモやLINEなどに貼り付けて、もう一方の端末で開いてください。'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done, function () { $('shareUrl').select(); document.execCommand('copy'); done(); });
+      } else { $('shareUrl').select(); document.execCommand('copy'); done(); }
+    });
+    if (navigator.share) $('nativeShare').addEventListener('click', function () {
+      navigator.share({ title: '定休日アラートのお気に入り', url: url }).catch(function () {});
+    });
+    show(box, true);
+  }
+
+  // リンクから開いたときの受け取り
+  function checkIncoming() {
+    var m = location.hash.match(/^#favs=([A-Za-z0-9_-]+)$/);
+    if (!m) return;
+    history.replaceState(null, '', location.href.split('#')[0]);
+    var list;
+    try { list = JSON.parse(b64urlDecode(m[1])); } catch (e) { list = null; }
+    if (!Array.isArray(list)) { showError('お気に入りのリンクを読み取れませんでした。リンクが途中で切れていないか確認してください。'); return; }
+    var incoming = list.filter(function (x) { return Array.isArray(x) && typeof x[0] === 'string' && x[0].length < 300; })
+      .map(function (x) { return { id: x[0], name: String(x[1] || 'お店').slice(0, 100), demo: x[2] ? true : undefined }; });
+    var fresh = incoming.filter(function (x) { return !isFav(x.id); });
+    switchView('favView');
+    var box = $('incomingBox');
+    if (!fresh.length) {
+      box.innerHTML = '<p>リンクのお気に入りは、すべてこの端末に登録済みです。</p>';
+      show(box, true);
+      return;
+    }
+    box.innerHTML = '<p><strong>お気に入りを ' + fresh.length + ' 件受け取りました。</strong></p><ul class="list">' +
+      fresh.map(function (f) { return '<li>' + esc(f.name) + '</li>'; }).join('') + '</ul>' +
+      '<div class="actions"><button type="button" id="acceptFavs" class="primary">この端末に追加する</button><button type="button" id="rejectFavs">追加しない</button></div>';
+    show(box, true);
+    $('acceptFavs').addEventListener('click', function () {
+      fresh.forEach(function (f) { f.color = nextColor(); state.favs.push(f); });
+      saveFavs();
+      box.innerHTML = '<p>' + fresh.length + ' 件を追加しました。</p>';
+      renderFavView();
+    });
+    $('rejectFavs').addEventListener('click', function () { show(box, false); });
+  }
+
   function switchView(id) {
     ['searchView', 'favView'].forEach(function (v) { show($(v), v === id); });
     document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.view === id); });
@@ -604,14 +674,17 @@
     $('clearKey').addEventListener('click', function () { localStorage.removeItem(LS.key); location.reload(); });
     $('demoBtn').addEventListener('click', startDemo);
     document.querySelectorAll('.tab').forEach(function (b) { b.addEventListener('click', function () { switchView(b.dataset.view); }); });
+    $('shareBtn').addEventListener('click', openShare);
+    window.addEventListener('hashchange', checkIncoming);
     $('calPrev').addEventListener('click', function () { var c = state.calMonth; c.m--; if (c.m < 0) { c.m = 11; c.y--; } drawCalendar(state.favLoaded || []); });
     $('calNext').addEventListener('click', function () { var c = state.calMonth; c.m++; if (c.m > 11) { c.m = 0; c.y++; } drawCalendar(state.favLoaded || []); });
 
     var key = lsGet(LS.key, '');
-    if (!key) { openSettings(); return; }
+    if (!key) { openSettings(); checkIncoming(); return; }
     var cleaned = cleanKey(key);
     if (cleaned !== key) { key = cleaned; lsSet(LS.key, key); } // 以前に保存した余計な文字を取り除く
     state.mapsReady = loadMaps(key).then(function (m) { state.maps = m; }, function (e) { showError(e.message || String(e)); });
+    checkIncoming();
   }
 
   init();

@@ -60,4 +60,15 @@ t('カレンダー：曜日ごとの休み', () => {
   const r = H.dayInfo(holiday, jst('2026-12-08T00:00:00'), NOW);
   assert.strictEqual(r.status, 'closed'); assert.ok(r.special);
 });
+t('まもなく閉店', () => {
+  const r = H.judge(lunchDinner, jst('2026-12-08T21:20:00'), NOW);
+  assert.strictEqual(r.status, 'open'); assert.strictEqual(r.closingSoon, 40);
+  assert.ok(r.message.includes('22:00閉店'));
+  assert.ok(!H.judge(lunchDinner, jst('2026-12-08T20:00:00'), NOW).closingSoon);
+  assert.ok(!H.judge(allDay, jst('2026-12-08T23:50:00'), NOW).closingSoon);
+  // 日またぎ：月曜25:30（火曜1:30）は2時閉店まで30分
+  assert.strictEqual(H.judge(bar, jst('2026-12-08T01:30:00'), NOW).closingSoon, 30);
+  // 土曜夜→日曜2時（週の境目）
+  assert.strictEqual(H.judge(bar, jst('2026-12-13T01:00:00'), NOW).closingSoon, 60);
+});
 console.log(`\n${n} 件すべて成功`);

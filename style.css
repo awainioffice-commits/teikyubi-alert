@@ -75,3 +75,4 @@ a.btn.primary { background: #1a73e8; color: #fff; }
 .st-closed { color: #d93025; font-weight: 700; }
 .st-open { color: #137333; }
 .st-unknown { color: #b06000; }
+#shareBox input { margin-top: 8px; font-size: 14px; }

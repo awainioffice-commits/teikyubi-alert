@@ -67,6 +67,25 @@
     return best;
   }
 
+  // 営業中のとき、閉店まで何分か（24時間営業なら null）。続けて営業する区間もつなげて数える
+  var CLOSING_SOON = 60;
+  function minutesUntilClose(intervals, m) {
+    var t = m, guard = 0;
+    while (guard++ < 20) {
+      var hit = null;
+      for (var i = 0; i < intervals.length; i++) {
+        var iv = intervals[i];
+        if (iv[2]) return null;
+        if (t >= iv[0] && t < iv[1]) { hit = iv[1]; break; }
+        if (t + WEEK >= iv[0] && t + WEEK < iv[1]) { hit = iv[1] - WEEK; break; }
+        if (t - WEEK >= iv[0] && t - WEEK < iv[1]) { hit = iv[1] + WEEK; break; }
+      }
+      if (hit === null) return t - m;
+      t = hit;
+    }
+    return null;
+  }
+
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
   function formatJst(date, withDate) {
@@ -121,6 +140,12 @@
     }
 
     if (isOpenAt(intervals, p.minuteOfWeek)) {
+      var left = minutesUntilClose(intervals, p.minuteOfWeek);
+      if (left !== null && left <= CLOSING_SOON) {
+        var closeAt = new Date(Math.floor((when.getTime() + left * 60000) / 60000) * 60000);
+        return { status: 'open', closingSoon: left, title: 'まもなく閉店です',
+          message: 'あと約' + left + '分で閉店します（' + formatJst(closeAt, false) + '閉店）。ラストオーダーはもっと早いことがあります。' + note };
+      }
       return { status: 'open', title: '営業中です', message: '予定の時間は営業時間内です。' + note };
     }
 

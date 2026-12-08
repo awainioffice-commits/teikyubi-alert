@@ -97,6 +97,7 @@
 
   <!-- お気に入りカレンダー -->
   <div id="favView" class="hidden">
+    <section id="incomingBox" class="card hidden"></section>
     <section class="card">
       <div class="cal-head">
         <button id="calPrev" type="button" aria-label="前の月">‹</button>
@@ -111,6 +112,12 @@
     <section class="card">
       <h2>お気に入りのお店</h2>
       <ul id="favList" class="list"></ul>
+    </section>
+    <section class="card">
+      <h2>ほかの端末と合わせる</h2>
+      <p class="small">パソコンとスマホでお気に入りをそろえたいときに使います。</p>
+      <button type="button" id="shareBtn">ほかの端末に送る</button>
+      <div id="shareBox" class="hidden"></div>
     </section>
   </div>
 
