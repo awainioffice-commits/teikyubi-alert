@@ -1,0 +1,438 @@
+// 定休日アラート 本体
+(function () {
+  'use strict';
+  var H = window.Hours;
+
+  // ===== 無料枠に収めるための固定ルール =====
+  // ・お店の検索は1回につき最大5件（SEARCH_SIZE）
+  // ・代わりのお店の検索は1回（足りないときだけ、ジャンルを広げてもう1回）
+  // ・経路検索（所要時間の計算）やリアルタイム渋滞は使わず、直線距離から目安を出す
+  var SEARCH_SIZE = 5;
+  var ALT_SIZE = 20;
+  var LIMIT_MIN = { walk: 20, car: 30 };
+  var FIELDS = ['id', 'displayName', 'formattedAddress', 'location', 'rating', 'userRatingCount',
+    'primaryType', 'primaryTypeDisplayName', 'types', 'businessStatus',
+    'regularOpeningHours', 'currentOpeningHours', 'googleMapsURI'];
+  var FOOD_TYPES = ['restaurant', 'food', 'cafe', 'bar', 'bakery', 'meal_takeaway'];
+
+  var LS = {
+    key: 'teikyubi.apiKey', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
+  };
+  function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } }
+
+  var state = {
+    demo: false,
+    maps: null,          // { Map, Place, AdvancedMarkerElement, PinElement }
+    map: null,
+    markers: [],
+    shop: null,          // 選んだお店
+    altCache: {},        // 代わりのお店の検索結果（お店×移動手段ごと）
+    sort: lsGet(LS.sort, 'distance'),
+    dismissed: lsGet(LS.dismissed, [])
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  // ===== 地図の読み込み =====
+  function loadMaps(key) {
+    return new Promise(function (resolve, reject) {
+      window.gm_authFailure = function () {
+        showError('APIキーが使えませんでした。キーが正しいか、「設定」から確認してください。');
+      };
+      window.__teikyubiMapsReady = function () {
+        Promise.all([
+          google.maps.importLibrary('maps'),
+          google.maps.importLibrary('places'),
+          google.maps.importLibrary('marker')
+        ]).then(function (libs) {
+          resolve({ Map: libs[0].Map, Place: libs[1].Place, AdvancedMarkerElement: libs[2].AdvancedMarkerElement, PinElement: libs[2].PinElement });
+        }, reject);
+      };
+      var s = document.createElement('script');
+      s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) +
+        '&v=weekly&language=ja&region=JP&loading=async&callback=__teikyubiMapsReady';
+      s.async = true;
+      s.onerror = function () { reject(new Error('地図を読み込めませんでした。インターネット接続を確認してください。')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function ensureMap(center) {
+    var el = $('map');
+    show(el, true);
+    if (state.demo) {
+      el.classList.add('map-placeholder');
+      el.textContent = 'サンプルモードでは地図は表示されません（APIキーを設定すると、ここに地図が出ます）';
+      return;
+    }
+    if (!state.map) {
+      state.map = new state.maps.Map(el, { center: center, zoom: 16, mapId: 'DEMO_MAP_ID', gestureHandling: 'greedy', mapTypeControl: false, streetViewControl: false });
+    }
+  }
+
+  function clearMarkers() { state.markers.forEach(function (m) { m.map = null; }); state.markers = []; }
+
+  function addMarker(p, label, color) {
+    if (state.demo || !state.map) return;
+    var pin = new state.maps.PinElement({ glyph: label, background: color, borderColor: '#fff', glyphColor: '#fff' });
+    var m = new state.maps.AdvancedMarkerElement({ map: state.map, position: { lat: p.lat, lng: p.lng }, content: pin.element, title: p.name });
+    state.markers.push(m);
+  }
+
+  // ===== Googleの検索結果を扱いやすい形にそろえる =====
+  function plainHours(h) {
+    if (!h) return null;
+    return {
+      periods: (h.periods || []).map(function (p) {
+        return { open: p.open ? { day: p.open.day, hour: p.open.hour, minute: p.open.minute } : null,
+          close: p.close ? { day: p.close.day, hour: p.close.hour, minute: p.close.minute } : null };
+      }),
+      weekdayDescriptions: h.weekdayDescriptions || []
+    };
+  }
+  function normalize(pl) {
+    return {
+      id: pl.id, name: pl.displayName, address: pl.formattedAddress,
+      lat: pl.location ? pl.location.lat() : null, lng: pl.location ? pl.location.lng() : null,
+      rating: pl.rating, ratingCount: pl.userRatingCount,
+      primaryType: pl.primaryType, typeLabel: pl.primaryTypeDisplayName, types: pl.types || [],
+      businessStatus: pl.businessStatus,
+      regularOpeningHours: plainHours(pl.regularOpeningHours), currentOpeningHours: plainHours(pl.currentOpeningHours),
+      mapsUrl: pl.googleMapsURI
+    };
+  }
+
+  function searchText(req) {
+    var base = { fields: state.noRating ? FIELDS.filter(function (f) { return f !== 'rating' && f !== 'userRatingCount'; }) : FIELDS, language: 'ja', region: 'jp' };
+    for (var k in req) base[k] = req[k];
+    return state.maps.Place.searchByText(base).then(function (res) {
+      return (res.places || []).map(normalize).filter(function (p) { return p.lat !== null; });
+    }, function (e) {
+      // キーの種類によって評価（rating）が取れない場合に備え、評価なしでもう一度だけ試す
+      var t = String(e && (e.message || e));
+      if (!state.noRating && !/RESOURCE_EXHAUSTED|quota|429|API key/i.test(t) && /field|rating|PERMISSION|403|INVALID_ARGUMENT/i.test(t)) {
+        state.noRating = true;
+        return searchText(req);
+      }
+      throw e;
+    });
+  }
+
+  // ===== 画面の操作 =====
+  function getWhen() {
+    var later = document.querySelector('input[name=when]:checked').value === 'later';
+    var v = $('whenInput').value;
+    if (later && v) return { date: new Date(v + ':00+09:00'), isNow: false };
+    return { date: new Date(), isNow: true };
+  }
+  function getTravel() { return document.querySelector('input[name=travel]:checked').value; }
+
+  function showError(msg) { var e = $('error'); e.textContent = msg; show(e, !!msg); }
+
+  function apiErrorMessage(err) {
+    var t = String(err && (err.message || err));
+    if (/RESOURCE_EXHAUSTED|quota|429|OVER_QUERY_LIMIT/i.test(t)) {
+      return '今日の無料で使える回数の上限に達しました。お試し用キー（Maps Demo Key）は翌日になると自動で回復します。';
+    }
+    if (/API key|PERMISSION_DENIED|REQUEST_DENIED|403/i.test(t)) {
+      return 'APIキーでこの機能が使えませんでした。「設定」でキーを確認してください。（詳細: ' + t.slice(0, 120) + '）';
+    }
+    return '検索に失敗しました。少し待ってからもう一度お試しください。（詳細: ' + t.slice(0, 120) + '）';
+  }
+
+  function stars(p) {
+    if (p.rating == null) return '<span class="meta">評価なし</span>';
+    return '<span class="stars">★' + p.rating.toFixed(1) + '</span> <span class="meta">(' + (p.ratingCount || 0) + '件)</span>';
+  }
+
+  function directionsUrl(p, mode) {
+    return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(p.lat + ',' + p.lng) +
+      (p.id && !state.demo ? '&destination_place_id=' + encodeURIComponent(p.id) : '') +
+      '&travelmode=' + (mode === 'car' ? 'driving' : 'walking');
+  }
+
+  // 検索
+  function onSearch(ev) {
+    ev.preventDefault();
+    var q = $('query').value.trim();
+    if (!q) return;
+    showError('');
+    resetResult();
+    if (state.demo) { renderCandidates(SAMPLE.search); return; }
+    if (!state.maps) { showError('先に「設定」でAPIキーを保存してください。'); openSettings(); return; }
+    setBusy(true);
+    searchText({ textQuery: q, maxResultCount: SEARCH_SIZE })
+      .then(function (list) {
+        if (!list.length) { showError('「' + q + '」に合うお店が見つかりませんでした。地名を足すなど、言葉を変えてお試しください。'); return; }
+        if (list.length === 1) selectShop(list[0]); else renderCandidates(list);
+      })
+      .catch(function (e) { showError(apiErrorMessage(e)); })
+      .then(function () { setBusy(false); });
+  }
+
+  function setBusy(on) {
+    var b = document.querySelector('#searchForm button[type=submit]');
+    b.disabled = on; b.textContent = on ? '検索中…' : '検索';
+  }
+
+  function resetResult() {
+    show($('candidates'), false); show($('banner'), false); show($('shop'), false); show($('alts'), false);
+    clearMarkers();
+  }
+
+  function renderCandidates(list) {
+    var ul = $('candidateList');
+    ul.innerHTML = '';
+    list.forEach(function (p) {
+      var li = document.createElement('li');
+      li.innerHTML = '<button type="button" class="cand-btn"><span class="place-name">' + esc(p.name) + '</span><br><span class="meta">' + esc(p.address || '') + '</span></button>';
+      li.querySelector('button').addEventListener('click', function () { selectShop(p); });
+      ul.appendChild(li);
+    });
+    show($('candidates'), true);
+  }
+
+  function selectShop(p) {
+    state.shop = p;
+    show($('candidates'), false);
+    render();
+  }
+
+  // 判定結果と代わりのお店を表示（予定日時や移動手段を変えたときも呼ばれる）
+  function render() {
+    var p = state.shop;
+    if (!p) return;
+    var when = getWhen();
+    var r = H.judge(p, when.date, new Date());
+
+    // バナー
+    var banner = $('banner');
+    banner.className = 'banner ' + (r.status === 'open' ? 'banner-ok' : (r.status === 'unknown' ? 'banner-warn' : 'banner-alert'));
+    var head = when.isNow ? '' : H.formatJst(when.date, true) + ' の予定 → ';
+    if (when.isNow && r.status === 'closed_day') r.title = '今日は定休日です';
+    banner.innerHTML = '<strong>' + (r.status === 'open' ? '' : '⚠ ') + esc(head + r.title) + '</strong>' + esc(r.message);
+    show(banner, true);
+
+    // お店の情報
+    var hoursLine = H.hoursTextForDay(p, when.date, new Date());
+    $('shop').innerHTML =
+      '<div class="place-name">' + esc(p.name) + '</div>' +
+      '<div class="meta">' + esc(p.address || '') + '</div>' +
+      '<div>' + stars(p) + (p.typeLabel ? ' <span class="meta">・' + esc(p.typeLabel) + '</span>' : '') + '</div>' +
+      (hoursLine ? '<div class="meta">この日の営業時間：' + esc(hoursLine.replace(/^.+?: /, '')) + '</div>' : '') +
+      '<div class="actions"><a class="btn primary" target="_blank" rel="noopener" href="' + esc(directionsUrl(p, getTravel())) + '">Googleマップでルートを見る</a></div>';
+    show($('shop'), true);
+
+    ensureMap({ lat: p.lat, lng: p.lng });
+    clearMarkers();
+    addMarker(p, '!', r.status === 'open' ? '#188038' : '#d93025');
+    if (state.map) { state.map.setCenter({ lat: p.lat, lng: p.lng }); state.map.setZoom(16); }
+
+    if (r.status === 'open') { show($('alts'), false); return; }
+    loadAlternatives(p, when);
+  }
+
+  // ===== 代わりのお店 =====
+  function fetchAltCandidates(p, travel, when, broad) {
+    var cacheKey = p.id + '|' + travel + '|' + (when.isNow ? 'now' : 'later') + '|' + (broad ? 'broad' : 'genre');
+    if (state.altCache[cacheKey]) return Promise.resolve(state.altCache[cacheKey]);
+    if (state.demo) { state.altCache[cacheKey] = SAMPLE.alternatives; return Promise.resolve(SAMPLE.alternatives); }
+
+    // 探す範囲：所要時間の上限×1.5倍（条件をゆるめたとき用）までの四角形
+    var meters = LIMIT_MIN[travel] * H.SPEED[travel] / 1.3 * 1.5;
+    var dLat = meters / 111000, dLng = meters / (111000 * Math.cos(p.lat * Math.PI / 180));
+    var req = {
+      maxResultCount: ALT_SIZE,
+      locationRestriction: { north: p.lat + dLat, south: p.lat - dLat, east: p.lng + dLng, west: p.lng - dLng }
+    };
+    if (when.isNow) req.isOpenNow = true;
+    var isFood = (p.types || []).some(function (t) { return FOOD_TYPES.indexOf(t) >= 0; });
+    if (broad) {
+      req.textQuery = isFood ? '飲食店' : 'お店';
+    } else {
+      req.textQuery = p.typeLabel || p.primaryType || (isFood ? '飲食店' : 'お店');
+      if (p.primaryType) req.includedType = p.primaryType;
+    }
+    var run = searchText(req).catch(function (e) {
+      // 種類の指定が受け付けられなかったときは、指定なしでもう一度
+      if (req.includedType) { delete req.includedType; return searchText(req); }
+      throw e;
+    });
+    return run.then(function (list) { state.altCache[cacheKey] = list; return list; });
+  }
+
+  function loadAlternatives(p, when) {
+    var travel = getTravel();
+    var token = state.altToken = (state.altToken || 0) + 1; // 古い検索結果で上書きしないための目印
+    show($('alts'), true);
+    $('altList').innerHTML = '<li class="meta">近くのお店を探しています…</li>';
+    $('altsNote').textContent = '';
+
+    fetchAltCandidates(p, travel, when, false).then(function (list) {
+      var res = pickAlternatives(p, list, travel, when, false);
+      if (res.items.length >= 3) return res;
+      return fetchAltCandidates(p, travel, when, true).then(function (broadList) {
+        var merged = list.concat(broadList.filter(function (b) { return !list.some(function (a) { return a.id === b.id; }); }));
+        return pickAlternatives(p, merged, travel, when, true);
+      });
+    }).then(function (res) {
+      if (token !== state.altToken) return;
+      state.lastAlts = res;
+      renderAlternatives(res, travel);
+    }).catch(function (e) {
+      $('altList').innerHTML = '';
+      $('altsNote').textContent = apiErrorMessage(e);
+    });
+  }
+
+  // 条件に合うお店を選ぶ。3件に満たなければ、条件を少しずつゆるめる
+  function pickAlternatives(shop, list, travel, when, broadAllowed) {
+    var limit = LIMIT_MIN[travel];
+    var origin = { lat: shop.lat, lng: shop.lng };
+    var pool = list.filter(function (q) {
+      return q.id !== shop.id && state.dismissed.indexOf(q.id) < 0 &&
+        H.judge(q, when.date, new Date()).status === 'open';
+    }).map(function (q) {
+      var m = H.distanceMeters(origin, q);
+      return { place: q, meters: m, minutes: H.estimateMinutes(m, travel),
+        sameGenre: !shop.primaryType || (q.types || []).indexOf(shop.primaryType) >= 0 || q.primaryType === shop.primaryType };
+    });
+
+    var wide = Math.round(limit * 1.5);
+    var steps = [
+      { genre: true, max: limit, rating: 3.8, note: '' },
+      { genre: true, max: limit, rating: 3.5, note: '条件に合うお店が少ないため、評価の条件を3.5以上にゆるめました。' },
+      { genre: true, max: wide, rating: 3.5, note: '条件に合うお店が少ないため、評価3.5以上・' + modeLabel(travel) + '約' + wide + '分までに広げました。' }
+    ];
+    if (broadAllowed) {
+      steps.push({ genre: false, max: wide, rating: 3.5, note: '同じジャンルのお店が少ないため、ほかのジャンルも含めて探しました（評価3.5以上・' + modeLabel(travel) + '約' + wide + '分まで）。' });
+      steps.push({ genre: false, max: wide, rating: 0, note: '条件に合うお店が少ないため、評価の条件を外して探しました（' + modeLabel(travel) + '約' + wide + '分まで）。' });
+    }
+    if (state.noRating) {
+      steps.forEach(function (s) { s.rating = 0; });
+      steps[0].note = '※このAPIキーでは評価の情報が取れないため、評価での絞り込みはしていません。';
+    }
+    var best = { items: [], note: '' };
+    for (var i = 0; i < steps.length; i++) {
+      var s = steps[i];
+      var items = pool.filter(function (x) {
+        return (!s.genre || x.sameGenre) && x.minutes <= s.max && (s.rating === 0 || (x.place.rating || 0) >= s.rating);
+      });
+      if (items.length > best.items.length) best = { items: items, note: s.note };
+      if (items.length >= 3) return { items: items, note: s.note };
+    }
+    if (!best.items.length) best.note = '近くで営業中のお店が見つかりませんでした。行く日時や移動手段を変えてお試しください。';
+    else best.note = (best.note ? best.note + ' ' : '') + '条件に合うお店は ' + best.items.length + ' 件だけでした。';
+    return best;
+  }
+
+  function modeLabel(t) { return t === 'car' ? '車で' : '徒歩'; }
+
+  function renderAlternatives(res, travel) {
+    var items = res.items.slice();
+    if (state.sort === 'rating') items.sort(function (a, b) { return (b.place.rating || 0) - (a.place.rating || 0) || a.meters - b.meters; });
+    else items.sort(function (a, b) { return a.meters - b.meters; });
+    items = items.slice(0, 10);
+
+    document.querySelectorAll('.seg').forEach(function (b) { b.classList.toggle('active', b.dataset.sort === state.sort); });
+    $('altsNote').textContent = res.note || '';
+    var ul = $('altList');
+    ul.innerHTML = '';
+
+    // 地図の目印を描き直す（選んだお店の目印は残す）
+    state.markers.slice(1).forEach(function (m) { m.map = null; });
+    state.markers = state.markers.slice(0, 1);
+
+    var when = getWhen();
+    items.forEach(function (x, i) {
+      var p = x.place;
+      var hoursLine = H.hoursTextForDay(p, when.date, new Date()).replace(/^.+?: /, '');
+      var li = document.createElement('li');
+      li.innerHTML =
+        '<div><span class="num">' + (i + 1) + '</span><span class="place-name">' + esc(p.name) + '</span></div>' +
+        '<div>' + stars(p) + ' <span class="meta">・' + modeLabel(travel) + '約' + x.minutes + '分（' + (x.meters >= 1000 ? (x.meters / 1000).toFixed(1) + 'km' : Math.round(x.meters) + 'm') + '）' +
+        (p.typeLabel ? '・' + esc(p.typeLabel) : '') + '</span></div>' +
+        (hoursLine ? '<div class="meta">営業時間：' + esc(hoursLine) + '</div>' : '') +
+        '<div class="actions"><a class="btn primary" target="_blank" rel="noopener" href="' + esc(directionsUrl(p, travel)) + '">ここに行く（Googleマップ）</a>' +
+        '<button type="button" class="dismiss">このお店は表示しない</button></div>';
+      li.querySelector('.dismiss').addEventListener('click', function () {
+        state.dismissed.push(p.id);
+        lsSet(LS.dismissed, state.dismissed);
+        render();
+      });
+      ul.appendChild(li);
+      addMarker(p, String(i + 1), '#1a73e8');
+    });
+    show($('resetDismissed'), state.dismissed.length > 0);
+
+    if (state.map && items.length) {
+      var b = new google.maps.LatLngBounds();
+      b.extend({ lat: state.shop.lat, lng: state.shop.lng });
+      items.forEach(function (x) { b.extend({ lat: x.place.lat, lng: x.place.lng }); });
+      state.map.fitBounds(b, 40);
+    }
+  }
+
+  // ===== 設定 =====
+  function openSettings() { show($('settings'), true); $('apiKey').value = lsGet(LS.key, ''); }
+
+  function startDemo() {
+    state.demo = true;
+    show($('settings'), false);
+    var n = $('modeNotice');
+    n.textContent = 'サンプルモードです（架空のお店のデータで動いています）。検索欄に何か入れて「検索」を押すと、サンプルのお店が出ます。';
+    show(n, true);
+    $('query').value = $('query').value || 'サンプル';
+  }
+
+  function init() {
+    // 初期値
+    var travel = lsGet(LS.travel, 'walk');
+    var t = document.querySelector('input[name=travel][value=' + (travel === 'car' ? 'car' : 'walk') + ']');
+    if (t) t.checked = true;
+
+    $('searchForm').addEventListener('submit', onSearch);
+    document.querySelectorAll('input[name=when]').forEach(function (r) {
+      r.addEventListener('change', function () {
+        var later = document.querySelector('input[name=when]:checked').value === 'later';
+        $('whenInput').disabled = !later;
+        show($('whenInput'), later);
+        if (later && !$('whenInput').value) {
+          var d = new Date(Date.now() + 9 * 3600000 + 3600000); // 1時間後（日本時間）
+          $('whenInput').value = d.toISOString().slice(0, 13) + ':00';
+        }
+        render();
+      });
+    });
+    $('whenInput').addEventListener('change', render);
+    document.querySelectorAll('input[name=travel]').forEach(function (r) {
+      r.addEventListener('change', function () { lsSet(LS.travel, getTravel()); render(); });
+    });
+    document.querySelectorAll('.seg').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.sort = b.dataset.sort; lsSet(LS.sort, state.sort);
+        if (state.lastAlts) renderAlternatives(state.lastAlts, getTravel());
+      });
+    });
+    $('resetDismissed').addEventListener('click', function () { state.dismissed = []; lsSet(LS.dismissed, []); render(); });
+
+    $('settingsBtn').addEventListener('click', function () { if ($('settings').classList.contains('hidden')) openSettings(); else show($('settings'), false); });
+    $('saveKey').addEventListener('click', function () {
+      var k = $('apiKey').value.trim();
+      if (!k) return;
+      lsSet(LS.key, k);
+      location.reload();
+    });
+    $('clearKey').addEventListener('click', function () { localStorage.removeItem(LS.key); location.reload(); });
+    $('demoBtn').addEventListener('click', startDemo);
+
+    var key = lsGet(LS.key, '');
+    if (!key) { openSettings(); return; }
+    loadMaps(key).then(function (m) { state.maps = m; }, function (e) { showError(e.message || String(e)); });
+  }
+
+  init();
+})();

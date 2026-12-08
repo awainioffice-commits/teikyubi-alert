@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>定休日アラート</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" href="icon-192.png">
+  <meta name="theme-color" content="#d93025">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="定休日アラート">
+</head>
+<body>
+  <header class="topbar">
+    <h1>定休日アラート</h1>
+    <button id="settingsBtn" class="link-btn" type="button">設定</button>
+  </header>
+
+  <!-- 設定（APIキー） -->
+  <section id="settings" class="card hidden">
+    <h2>はじめての設定</h2>
+    <p class="small">Googleマップの「Maps Demo Key（お試し用のキー）」を貼り付けて「保存」を押してください。キーはこの端末の中だけに保存されます。</p>
+    <label for="apiKey">APIキー</label>
+    <input id="apiKey" type="text" autocomplete="off" spellcheck="false" placeholder="AIza から始まる文字列">
+    <div class="row">
+      <button id="saveKey" type="button" class="primary">保存</button>
+      <button id="clearKey" type="button">キーを消す</button>
+    </div>
+    <p class="small">キーがまだない場合は <button id="demoBtn" type="button" class="link-btn">サンプルで試す</button>（実際のお店ではなく、動きを確かめるための架空のデータです）</p>
+  </section>
+
+  <main id="main">
+    <div id="modeNotice" class="notice hidden"></div>
+
+    <!-- 検索 -->
+    <form id="searchForm" class="card">
+      <label for="query">お店の名前</label>
+      <div class="row">
+        <input id="query" type="search" placeholder="例：一蘭 渋谷" required>
+        <button type="submit" class="primary">検索</button>
+      </div>
+      <p class="small">地名も一緒に入れると見つけやすくなります。</p>
+
+      <fieldset class="when">
+        <legend>行く予定</legend>
+        <label><input type="radio" name="when" value="now" checked> 今から</label>
+        <label><input type="radio" name="when" value="later"> 日時を指定</label>
+        <input id="whenInput" type="datetime-local" class="hidden" disabled>
+      </fieldset>
+
+      <fieldset class="travel">
+        <legend>移動手段（代わりのお店を探す範囲）</legend>
+        <label><input type="radio" name="travel" value="walk" checked> 徒歩（20分以内）</label>
+        <label><input type="radio" name="travel" value="car"> 車（30分以内）</label>
+      </fieldset>
+    </form>
+
+    <div id="error" class="banner banner-error hidden" role="alert"></div>
+
+    <!-- 検索候補 -->
+    <section id="candidates" class="card hidden">
+      <h2>どのお店ですか？</h2>
+      <ul id="candidateList" class="list"></ul>
+    </section>
+
+    <!-- 判定結果 -->
+    <div id="banner" class="banner hidden" role="alert"></div>
+
+    <section id="shop" class="card hidden"></section>
+
+    <div id="map" class="map hidden"></div>
+
+    <!-- 代わりのお店 -->
+    <section id="alts" class="card hidden">
+      <div class="alts-head">
+        <h2>近くで営業中の代わりのお店</h2>
+        <div class="sort">
+          <button type="button" data-sort="distance" class="seg active">距離順</button>
+          <button type="button" data-sort="rating" class="seg">評価順</button>
+        </div>
+      </div>
+      <p id="altsNote" class="small"></p>
+      <ul id="altList" class="list"></ul>
+      <button id="resetDismissed" type="button" class="link-btn small hidden">非表示にしたお店を元に戻す</button>
+    </section>
+
+    <p class="footnote">営業時間はGoogleマップに登録された情報で判定しています。祝日・臨時休業・ラストオーダーなどは実際と異なる場合があるため、大事な予定のときはお店にもご確認ください。所要時間は直線距離からの目安です。</p>
+  </main>
+
+  <script src="hours.js"></script>
+  <script src="sample-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
