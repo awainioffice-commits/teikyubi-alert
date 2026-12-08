@@ -16,7 +16,7 @@
   var FOOD_TYPES = ['restaurant', 'food', 'cafe', 'bar', 'bakery', 'meal_takeaway'];
 
   var LS = {
-    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
+    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
   };
   function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } }
@@ -135,6 +135,29 @@
     return { date: new Date(), isNow: true };
   }
   function getTravel() { return document.querySelector('input[name=travel]:checked').value; }
+  function getBase() { var r = document.querySelector('input[name=base]:checked'); return r ? r.value : 'shop'; }
+
+  // 代わりのお店を探す起点（お店の周り／今いる場所）
+  function getOrigin(p) {
+    var shopOrigin = { lat: p.lat, lng: p.lng, label: '予定していたお店から', here: false };
+    if (getBase() !== 'here') return Promise.resolve(shopOrigin);
+    if (state.demo) return Promise.resolve({ lat: p.lat + 0.004, lng: p.lng - 0.003, label: '今いる場所（サンプル）から', here: true });
+    if (state.here && Date.now() - state.here.at < 5 * 60000) return Promise.resolve(state.here.pos);
+    if (!navigator.geolocation) {
+      shopOrigin.warn = 'この端末では現在地が使えないため、予定していたお店の周りで探しました。';
+      return Promise.resolve(shopOrigin);
+    }
+    return new Promise(function (resolve) {
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        var o = { lat: pos.coords.latitude, lng: pos.coords.longitude, label: '今いる場所から', here: true };
+        state.here = { at: Date.now(), pos: o };
+        resolve(o);
+      }, function () {
+        shopOrigin.warn = '現在地を取得できなかったため（位置情報の利用が許可されていない可能性があります）、予定していたお店の周りで探しました。';
+        resolve(shopOrigin);
+      }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+    });
+  }
 
   function showError(msg) { var e = $('error'); e.textContent = msg; show(e, !!msg); }
 
@@ -167,14 +190,23 @@
   // 検索
   function onSearch(ev) {
     ev.preventDefault();
-    var q = $('query').value.trim();
-    if (!q) return;
+    var raw = $('query').value.trim();
+    if (!raw) return;
     showError('');
     resetResult();
+    var parsed = Share.parseShared(raw);
+    if (parsed.shortOnly) {
+      showError('短いリンク（maps.app.goo.gl）だけでは、お店を読み取れません。Googleマップの「共有」で、店名ごとコピーして貼り付けてください。または店名を入力してください。');
+      return;
+    }
+    var q = parsed.query;
+    if (parsed.isShared) $('query').value = q;
     if (state.demo) { renderCandidates(SAMPLE.search); return; }
     if (!state.maps) { showError('先に「設定」でAPIキーを保存してください。'); openSettings(); return; }
     setBusy(true);
-    searchText({ textQuery: q, maxResultCount: SEARCH_SIZE })
+    var req = { textQuery: q, maxResultCount: SEARCH_SIZE };
+    if (parsed.lat != null) req.locationBias = { center: { lat: parsed.lat, lng: parsed.lng }, radius: 300 };
+    searchText(req)
       .then(function (list) {
         if (!list.length) { showError('「' + q + '」に合うお店が見つかりませんでした。地名を足すなど、言葉を変えてお試しください。'); return; }
         if (list.length === 1) selectShop(list[0]); else renderCandidates(list);
@@ -248,17 +280,17 @@
   }
 
   // ===== 代わりのお店 =====
-  function fetchAltCandidates(p, travel, when, broad) {
-    var cacheKey = p.id + '|' + travel + '|' + (when.isNow ? 'now' : 'later') + '|' + (broad ? 'broad' : 'genre');
+  function fetchAltCandidates(p, origin, travel, when, broad) {
+    var cacheKey = p.id + '|' + origin.lat.toFixed(3) + ',' + origin.lng.toFixed(3) + '|' + travel + '|' + (when.isNow ? 'now' : 'later') + '|' + (broad ? 'broad' : 'genre');
     if (state.altCache[cacheKey]) return Promise.resolve(state.altCache[cacheKey]);
     if (state.demo) { state.altCache[cacheKey] = SAMPLE.alternatives; return Promise.resolve(SAMPLE.alternatives); }
 
     // 探す範囲：所要時間の上限×1.5倍（条件をゆるめたとき用）までの四角形
     var meters = LIMIT_MIN[travel] * H.SPEED[travel] / 1.3 * 1.5;
-    var dLat = meters / 111000, dLng = meters / (111000 * Math.cos(p.lat * Math.PI / 180));
+    var dLat = meters / 111000, dLng = meters / (111000 * Math.cos(origin.lat * Math.PI / 180));
     var req = {
       maxResultCount: ALT_SIZE,
-      locationRestriction: { north: p.lat + dLat, south: p.lat - dLat, east: p.lng + dLng, west: p.lng - dLng }
+      locationRestriction: { north: origin.lat + dLat, south: origin.lat - dLat, east: origin.lng + dLng, west: origin.lng - dLng }
     };
     if (when.isNow) req.isOpenNow = true;
     var isFood = (p.types || []).some(function (t) { return FOOD_TYPES.indexOf(t) >= 0; });
@@ -283,15 +315,21 @@
     $('altList').innerHTML = '<li class="meta">近くのお店を探しています…</li>';
     $('altsNote').textContent = '';
 
-    fetchAltCandidates(p, travel, when, false).then(function (list) {
-      var res = pickAlternatives(p, list, travel, when, false);
+    var origin;
+    getOrigin(p).then(function (o) {
+      origin = o;
+      return fetchAltCandidates(p, origin, travel, when, false);
+    }).then(function (list) {
+      var res = pickAlternatives(p, origin, list, travel, when, false);
       if (res.items.length >= 3) return res;
-      return fetchAltCandidates(p, travel, when, true).then(function (broadList) {
+      return fetchAltCandidates(p, origin, travel, when, true).then(function (broadList) {
         var merged = list.concat(broadList.filter(function (b) { return !list.some(function (a) { return a.id === b.id; }); }));
-        return pickAlternatives(p, merged, travel, when, true);
+        return pickAlternatives(p, origin, merged, travel, when, true);
       });
     }).then(function (res) {
       if (token !== state.altToken) return;
+      res.origin = origin;
+      if (origin.warn) res.note = origin.warn + (res.note ? ' ' + res.note : '');
       state.lastAlts = res;
       renderAlternatives(res, travel);
     }).catch(function (e) {
@@ -301,9 +339,8 @@
   }
 
   // 条件に合うお店を選ぶ。3件に満たなければ、条件を少しずつゆるめる
-  function pickAlternatives(shop, list, travel, when, broadAllowed) {
+  function pickAlternatives(shop, origin, list, travel, when, broadAllowed) {
     var limit = LIMIT_MIN[travel];
-    var origin = { lat: shop.lat, lng: shop.lng };
     var pool = list.filter(function (q) {
       return q.id !== shop.id && state.dismissed.indexOf(q.id) < 0 &&
         (function (j) { return j.status === 'open' && !(j.closingSoon && j.closingSoon <= 30); })(H.judge(q, when.date, new Date()));
@@ -350,7 +387,7 @@
     items = items.slice(0, 10);
 
     document.querySelectorAll('.seg').forEach(function (b) { b.classList.toggle('active', b.dataset.sort === state.sort); });
-    $('altsNote').textContent = res.note || '';
+    $('altsNote').textContent = '距離と時間は' + (res.origin ? res.origin.label : '予定していたお店から') + 'の目安です。' + (res.note ? ' ' + res.note : '');
     var ul = $('altList');
     ul.innerHTML = '';
 
@@ -359,6 +396,7 @@
     state.markers = state.markers.slice(0, 1);
 
     var when = getWhen();
+    if (res.origin && res.origin.here) addMarker({ lat: res.origin.lat, lng: res.origin.lng, name: '今いる場所' }, '今', '#5f6368');
     items.forEach(function (x, i) {
       var p = x.place;
       var hoursLine = H.hoursTextForDay(p, when.date, new Date()).replace(/^.+?: /, '');
@@ -384,6 +422,7 @@
       var b = new google.maps.LatLngBounds();
       b.extend({ lat: state.shop.lat, lng: state.shop.lng });
       items.forEach(function (x) { b.extend({ lat: x.place.lat, lng: x.place.lng }); });
+      if (res.origin && res.origin.here) b.extend({ lat: res.origin.lat, lng: res.origin.lng });
       state.map.fitBounds(b, 40);
     }
   }
@@ -649,6 +688,12 @@
       });
     });
     $('whenInput').addEventListener('change', render);
+    var base = lsGet(LS.base, 'shop');
+    var br = document.querySelector('input[name=base][value=' + (base === 'here' ? 'here' : 'shop') + ']');
+    if (br) br.checked = true;
+    document.querySelectorAll('input[name=base]').forEach(function (r) {
+      r.addEventListener('change', function () { lsSet(LS.base, getBase()); render(); });
+    });
     document.querySelectorAll('input[name=travel]').forEach(function (r) {
       r.addEventListener('change', function () { lsSet(LS.travel, getTravel()); render(); });
     });

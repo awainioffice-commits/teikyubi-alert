@@ -45,10 +45,10 @@
     <form id="searchForm" class="card">
       <label for="query">お店の名前</label>
       <div class="row">
-        <input id="query" type="search" placeholder="例：一蘭 渋谷" required>
+        <input id="query" type="search" placeholder="例：一蘭 渋谷（Googleマップの共有も貼り付けOK）" required>
         <button type="submit" class="primary">検索</button>
       </div>
-      <p class="small">地名も一緒に入れると見つけやすくなります。</p>
+      <p class="small">地名も一緒に入れると見つけやすくなります。Googleマップの「共有」でコピーした店名やリンクを、そのまま貼り付けても検索できます。</p>
 
       <fieldset class="when">
         <legend>行く予定</legend>
@@ -61,6 +61,12 @@
         <legend>移動手段（代わりのお店を探す範囲）</legend>
         <label><input type="radio" name="travel" value="walk" checked> 徒歩（20分以内）</label>
         <label><input type="radio" name="travel" value="car"> 車（30分以内）</label>
+      </fieldset>
+
+      <fieldset class="base">
+        <legend>代わりのお店を探す場所</legend>
+        <label><input type="radio" name="base" value="shop" checked> 予定していたお店の周り</label>
+        <label><input type="radio" name="base" value="here"> 今いる場所の周り</label>
       </fieldset>
     </form>
 
@@ -125,6 +131,7 @@
   </main>
 
   <script src="hours.js"></script>
+  <script src="share.js"></script>
   <script src="sample-data.js"></script>
   <script src="app.js"></script>
 </body>
