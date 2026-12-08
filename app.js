@@ -40,7 +40,8 @@
   function loadMaps(key) {
     return new Promise(function (resolve, reject) {
       window.gm_authFailure = function () {
-        showError('APIキーが使えませんでした。キーが正しいか、「設定」から確認してください。');
+        openSettings();
+        showError('APIキーが使えませんでした（' + keyHint(key) + '）。「設定」でキー全体を貼り直してください。');
       };
       window.__teikyubiMapsReady = function () {
         Promise.all([
@@ -136,6 +137,10 @@
     var t = String(err && (err.message || err));
     if (/RESOURCE_EXHAUSTED|quota|429|OVER_QUERY_LIMIT/i.test(t)) {
       return '今日の無料で使える回数の上限に達しました。お試し用キー（Maps Demo Key）は翌日になると自動で回復します。';
+    }
+    if (/API key not valid|InvalidKey/i.test(t)) {
+      openSettings();
+      return 'この端末に保存されているAPIキーが正しくありません（' + keyHint(lsGet(LS.key, '')) + '）。キーは端末ごとに保存されるため、スマホではパソコンとは別に貼り付けが必要です。「設定」でキー全体を貼り直してください。';
     }
     if (/API key|PERMISSION_DENIED|REQUEST_DENIED|403/i.test(t)) {
       return 'APIキーでこの機能が使えませんでした。「設定」でキーを確認してください。（詳細: ' + t.slice(0, 120) + '）';
@@ -377,7 +382,22 @@
   }
 
   // ===== 設定 =====
-  function openSettings() { show($('settings'), true); $('apiKey').value = lsGet(LS.key, ''); }
+  // 貼り付けたキーの余計な文字（空白・改行・全角・見えない文字・カギかっこ等）を取り除く
+  function cleanKey(s) {
+    s = String(s || '');
+    if (s.normalize) s = s.normalize('NFKC');
+    return s.replace(/[\s\u200B-\u200D\uFEFF"'`「」『』（）()]/g, '');
+  }
+  function isValidKey(k) { return /^AIza[0-9A-Za-z_-]{35}$/.test(k); }
+  function keyHint(k) { return k ? k.slice(0, 4) + '…' + k.slice(-4) + '（' + k.length + '文字）' : ''; }
+  function keyMsg(text, bad) { var m = $('keyMsg'); m.textContent = text; m.style.color = bad ? '#a50e0e' : ''; }
+
+  function openSettings() {
+    show($('settings'), true);
+    var k = lsGet(LS.key, '');
+    $('apiKey').value = k;
+    keyMsg(k ? '保存中のキー：' + keyHint(k) + '　パソコンで見たキーの最初と最後の4文字と同じか確かめてください。' : '', false);
+  }
 
   function startDemo() {
     state.demo = true;
@@ -421,8 +441,12 @@
 
     $('settingsBtn').addEventListener('click', function () { if ($('settings').classList.contains('hidden')) openSettings(); else show($('settings'), false); });
     $('saveKey').addEventListener('click', function () {
-      var k = $('apiKey').value.trim();
+      var k = cleanKey($('apiKey').value);
       if (!k) return;
+      if (!isValidKey(k)) {
+        keyMsg('キーの形が正しくないようです（今は ' + keyHint(k) + '）。正しいキーは「AIza」で始まる39文字です。一部だけコピーされていないか、確かめてもう一度貼り付けてください。', true);
+        return;
+      }
       lsSet(LS.key, k);
       location.reload();
     });
@@ -431,6 +455,8 @@
 
     var key = lsGet(LS.key, '');
     if (!key) { openSettings(); return; }
+    var cleaned = cleanKey(key);
+    if (cleaned !== key) { key = cleaned; lsSet(LS.key, key); } // 以前に保存した余計な文字を取り除く
     loadMaps(key).then(function (m) { state.maps = m; }, function (e) { showError(e.message || String(e)); });
   }
 

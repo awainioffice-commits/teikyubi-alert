@@ -23,7 +23,8 @@
     <h2>はじめての設定</h2>
     <p class="small">Googleマップの「Maps Demo Key（お試し用のキー）」を貼り付けて「保存」を押してください。キーはこの端末の中だけに保存されます。</p>
     <label for="apiKey">APIキー</label>
-    <input id="apiKey" type="text" autocomplete="off" spellcheck="false" placeholder="AIza から始まる文字列">
+    <input id="apiKey" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url" placeholder="AIza から始まる39文字">
+    <p id="keyMsg" class="small"></p>
     <div class="row">
       <button id="saveKey" type="button" class="primary">保存</button>
       <button id="clearKey" type="button">キーを消す</button>
