@@ -164,7 +164,28 @@
     return Math.max(1, Math.round(meters * 1.3 / SPEED[mode]));
   }
 
+  // カレンダー用：その日1日の営業状況
+  // 戻り値 { status: 'open'|'closed'|'unknown'|'temporarily_closed'|'permanently_closed', text, special }
+  function dayInfo(place, day, now) {
+    if (place.businessStatus === 'CLOSED_TEMPORARILY') return { status: 'temporarily_closed', text: '臨時休業中' };
+    if (place.businessStatus === 'CLOSED_PERMANENTLY') return { status: 'permanently_closed', text: '閉業' };
+    var noon = new Date(Math.floor((day.getTime() + JST_OFFSET * 60000) / 86400000) * 86400000 - JST_OFFSET * 60000 + 12 * 3600000);
+    var picked = pickHours(place, noon, now || new Date());
+    var intervals = toIntervals(picked.hours);
+    if (!intervals) return { status: 'unknown', text: '営業時間の情報なし' };
+    var d = jstParts(noon).day;
+    var text = hoursTextForDay(place, noon, now).replace(/^.+?: /, '');
+    var special = false;
+    if (picked.special) {
+      var regular = toIntervals(place.regularOpeningHours);
+      special = !!regular && hasHoursOnDay(regular, d) !== hasHoursOnDay(intervals, d);
+    }
+    if (!hasHoursOnDay(intervals, d)) return { status: 'closed', text: special ? 'お休み（祝日など特別）' : '定休日', special: special };
+    return { status: 'open', text: text || '営業日', special: special };
+  }
+
   var api = {
+    dayInfo: dayInfo,
     judge: judge, toIntervals: toIntervals, isOpenAt: isOpenAt, jstParts: jstParts,
     formatJst: formatJst, hoursTextForDay: hoursTextForDay, distanceMeters: distanceMeters,
     estimateMinutes: estimateMinutes, SPEED: SPEED, DAY_NAMES: DAY_NAMES

@@ -51,4 +51,13 @@ t('距離と所要時間の目安', () => {
   assert.ok(m > 5500 && m < 6500, m);
   assert.strictEqual(H.estimateMinutes(1000, 'walk'), 16);
 });
+t('カレンダー：曜日ごとの休み', () => {
+  assert.strictEqual(H.dayInfo(lunchDinner, jst('2026-12-14T00:00:00'), NOW).status, 'closed'); // 月曜
+  assert.strictEqual(H.dayInfo(lunchDinner, jst('2026-12-15T23:30:00'), NOW).status, 'open');   // 火曜
+  assert.strictEqual(H.dayInfo(bar, jst('2026-12-13T00:00:00'), NOW).status, 'closed');        // 日曜（深夜の続きのみ）
+  assert.strictEqual(H.dayInfo({ businessStatus: 'OPERATIONAL' }, NOW, NOW).status, 'unknown');
+  const holiday = { ...lunchDinner, currentOpeningHours: { periods: [3,4,5,6,0].flatMap(d => [P(d,11,d,15), P(d,17,d,22)]) } };
+  const r = H.dayInfo(holiday, jst('2026-12-08T00:00:00'), NOW);
+  assert.strictEqual(r.status, 'closed'); assert.ok(r.special);
+});
 console.log(`\n${n} 件すべて成功`);

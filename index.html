@@ -32,7 +32,13 @@
     <p class="small">キーがまだない場合は <button id="demoBtn" type="button" class="link-btn">サンプルで試す</button>（実際のお店ではなく、動きを確かめるための架空のデータです）</p>
   </section>
 
+  <nav class="tabs">
+    <button type="button" class="tab active" data-view="searchView">検索</button>
+    <button type="button" class="tab" data-view="favView">お気に入りカレンダー</button>
+  </nav>
+
   <main id="main">
+  <div id="searchView">
     <div id="modeNotice" class="notice hidden"></div>
 
     <!-- 検索 -->
@@ -86,6 +92,27 @@
       <ul id="altList" class="list"></ul>
       <button id="resetDismissed" type="button" class="link-btn small hidden">非表示にしたお店を元に戻す</button>
     </section>
+
+  </div>
+
+  <!-- お気に入りカレンダー -->
+  <div id="favView" class="hidden">
+    <section class="card">
+      <div class="cal-head">
+        <button id="calPrev" type="button" aria-label="前の月">‹</button>
+        <h2 id="calTitle"></h2>
+        <button id="calNext" type="button" aria-label="次の月">›</button>
+      </div>
+      <div class="cal-week"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div>
+      <div id="calGrid" class="cal"></div>
+      <p id="favNote" class="small"></p>
+    </section>
+    <section id="dayDetail" class="card hidden"></section>
+    <section class="card">
+      <h2>お気に入りのお店</h2>
+      <ul id="favList" class="list"></ul>
+    </section>
+  </div>
 
     <p class="footnote">営業時間はGoogleマップに登録された情報で判定しています。祝日・臨時休業・ラストオーダーなどは実際と異なる場合があるため、大事な予定のときはお店にもご確認ください。所要時間は直線距離からの目安です。</p>
   </main>

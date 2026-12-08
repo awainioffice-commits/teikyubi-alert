@@ -16,7 +16,7 @@
   var FOOD_TYPES = ['restaurant', 'food', 'cafe', 'bar', 'bakery', 'meal_takeaway'];
 
   var LS = {
-    key: 'teikyubi.apiKey', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
+    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
   };
   function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } }
@@ -29,7 +29,12 @@
     shop: null,          // 選んだお店
     altCache: {},        // 代わりのお店の検索結果（お店×移動手段ごと）
     sort: lsGet(LS.sort, 'distance'),
-    dismissed: lsGet(LS.dismissed, [])
+    dismissed: lsGet(LS.dismissed, []),
+    favs: lsGet(LS.favs, []),   // [{ id, name, color }]（端末内に保存するのはお店のIDと名前だけ）
+    favDetails: {},
+    favErrors: {},             // 営業時間など（開いている間だけ覚えておく）
+    calMonth: null,             // 表示中の月 { y, m }
+    calSelected: null
   };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -228,7 +233,9 @@
       '<div class="meta">' + esc(p.address || '') + '</div>' +
       '<div>' + stars(p) + (p.typeLabel ? ' <span class="meta">・' + esc(p.typeLabel) + '</span>' : '') + '</div>' +
       (hoursLine ? '<div class="meta">この日の営業時間：' + esc(hoursLine.replace(/^.+?: /, '')) + '</div>' : '') +
-      '<div class="actions"><a class="btn primary" target="_blank" rel="noopener" href="' + esc(directionsUrl(p, getTravel())) + '">Googleマップでルートを見る</a></div>';
+      '<div class="actions"><a class="btn primary" target="_blank" rel="noopener" href="' + esc(directionsUrl(p, getTravel())) + '">Googleマップでルートを見る</a>' +
+      '<button type="button" id="favToggle" class="fav-btn">' + (isFav(p.id) ? '★ お気に入り登録済み（外す）' : '☆ お気に入りに追加') + '</button></div>';
+    $('favToggle').addEventListener('click', function () { toggleFav(p); render(); });
     show($('shop'), true);
 
     ensureMap({ lat: p.lat, lng: p.lng });
@@ -381,6 +388,150 @@
     }
   }
 
+
+  // ===== お気に入りカレンダー =====
+  var COLORS = ['#d93025', '#1a73e8', '#188038', '#e37400', '#9334e6', '#007b83', '#c5221f', '#5f6368', '#b31412', '#174ea6'];
+
+  function isFav(id) { return state.favs.some(function (f) { return f.id === id; }); }
+  function saveFavs() { lsSet(LS.favs, state.favs); }
+  function nextColor() {
+    for (var i = 0; i < COLORS.length; i++) {
+      if (!state.favs.some(function (f) { return f.color === COLORS[i]; })) return COLORS[i];
+    }
+    return COLORS[state.favs.length % COLORS.length];
+  }
+  function toggleFav(p) {
+    if (isFav(p.id)) {
+      state.favs = state.favs.filter(function (f) { return f.id !== p.id; });
+    } else {
+      state.favs.push({ id: p.id, name: p.name, color: nextColor(), demo: state.demo || undefined });
+      state.favDetails[p.id] = p;
+    }
+    saveFavs();
+  }
+
+  // お気に入りの営業時間を取得（1店につき1回。この画面を開いている間は覚えておく）
+  function loadFavDetail(f) {
+    if (state.favDetails[f.id]) return Promise.resolve(state.favDetails[f.id]);
+    if (f.demo || state.demo) {
+      var all = SAMPLE.search.concat(SAMPLE.alternatives);
+      var hit = all.filter(function (x) { return x.id === f.id; })[0];
+      if (hit) state.favDetails[f.id] = hit;
+      return Promise.resolve(hit || null);
+    }
+    if (!state.maps) {
+      if (state.mapsReady) return state.mapsReady.then(function () { return state.maps ? loadFavDetail(f) : null; });
+      return Promise.resolve(null);
+    }
+    var pl = new state.maps.Place({ id: f.id, requestedLanguage: 'ja', requestedRegion: 'jp' });
+    return pl.fetchFields({ fields: FIELDS.filter(function (x) { return x !== 'id' && (!state.noRating || (x !== 'rating' && x !== 'userRatingCount')); }) })
+      .then(function () { var d = normalize(pl); d.id = f.id; state.favDetails[f.id] = d; return d; })
+      .catch(function (e) { state.favErrors[f.id] = apiErrorMessage(e); return null; });
+  }
+
+  function jstToday() {
+    var d = new Date(Date.now() + 9 * 3600000);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() };
+  }
+  function jstDate(y, m, d) { return new Date(Date.UTC(y, m, d) - 9 * 3600000); } // 日本時間のその日の0時
+
+  function renderFavView() {
+    if (!state.calMonth) { var t = jstToday(); state.calMonth = { y: t.y, m: t.m }; }
+    var ul = $('favList');
+    if (!state.favs.length) {
+      ul.innerHTML = '<li class="meta">まだお気に入りはありません。「検索」でお店を選び、「☆ お気に入りに追加」を押してください。</li>';
+      $('favNote').textContent = '';
+      drawCalendar([]);
+      show($('dayDetail'), false);
+      return;
+    }
+    $('favNote').textContent = '営業時間を読み込んでいます…';
+    drawCalendar([]);
+    Promise.all(state.favs.map(loadFavDetail)).then(function (details) {
+      var loaded = [];
+      state.favs.forEach(function (f, i) { if (details[i]) loaded.push({ fav: f, place: details[i] }); });
+      var failed = state.favs.length - loaded.length;
+      $('favNote').textContent = '赤い日は、お気に入りのどれかがお休みの日です。日付をタップすると詳しく見られます。' +
+        (failed ? '（' + failed + '件のお店は営業時間を読み込めませんでした）' : '') +
+        '1週間より先は、いつもの定休日から判定しています。';
+      state.favLoaded = loaded;
+      drawCalendar(loaded);
+      renderFavList(loaded);
+      if (state.calSelected) renderDayDetail(state.calSelected, loaded);
+    });
+  }
+
+  function drawCalendar(loaded) {
+    var y = state.calMonth.y, m = state.calMonth.m;
+    $('calTitle').textContent = y + '年' + (m + 1) + '月';
+    var first = new Date(Date.UTC(y, m, 1)).getUTCDay();
+    var days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    var t = jstToday(), now = new Date();
+    var grid = $('calGrid');
+    grid.innerHTML = '';
+    for (var i = 0; i < first; i++) { var b = document.createElement('div'); b.className = 'cal-day blank'; grid.appendChild(b); }
+    for (var d = 1; d <= days; d++) {
+      var date = jstDate(y, m, d);
+      var closed = loaded.filter(function (x) { var s = H.dayInfo(x.place, date, now).status; return s === 'closed' || s === 'temporarily_closed' || s === 'permanently_closed'; });
+      var cell = document.createElement('button');
+      cell.type = 'button';
+      var isToday = y === t.y && m === t.m && d === t.d;
+      var isPast = (y < t.y) || (y === t.y && (m < t.m || (m === t.m && d < t.d)));
+      var key = y + '-' + m + '-' + d;
+      cell.className = 'cal-day' + (closed.length ? ' has-closed' : '') + (isToday ? ' today' : '') + (isPast ? ' past' : '') + (state.calSelected === key ? ' selected' : '');
+      cell.innerHTML = '<span>' + d + '</span><span class="dots">' + closed.map(function (x) { return '<span class="dot" style="background:' + x.fav.color + '"></span>'; }).join('') + '</span>';
+      cell.setAttribute('aria-label', (m + 1) + '月' + d + '日' + (closed.length ? '、お休み' + closed.length + '件' : ''));
+      (function (k) {
+        cell.addEventListener('click', function () { state.calSelected = k; drawCalendar(state.favLoaded || []); renderDayDetail(k, state.favLoaded || []); });
+      })(key);
+      grid.appendChild(cell);
+    }
+  }
+
+  function renderDayDetail(key, loaded) {
+    var parts = key.split('-').map(Number);
+    var date = jstDate(parts[0], parts[1], parts[2]);
+    var box = $('dayDetail');
+    var title = (parts[1] + 1) + '月' + parts[2] + '日(' + H.DAY_NAMES[new Date(Date.UTC(parts[0], parts[1], parts[2])).getUTCDay()] + ')';
+    if (!loaded.length) { show(box, false); return; }
+    var now = new Date();
+    var rows = loaded.map(function (x) {
+      var info = H.dayInfo(x.place, date, now);
+      var cls = info.status === 'open' ? 'st-open' : (info.status === 'unknown' ? 'st-unknown' : 'st-closed');
+      var label = info.status === 'open' ? '営業' : (info.status === 'unknown' ? '要確認' : 'お休み');
+      return '<li><span class="dot big" style="background:' + x.fav.color + '"></span><span class="place-name">' + esc(x.fav.name) + '</span><br>' +
+        '<span class="' + cls + '">' + label + '</span> <span class="meta">' + esc(info.text) + '</span></li>';
+    }).join('');
+    box.innerHTML = '<h2>' + esc(title) + '</h2><ul class="list">' + rows + '</ul>';
+    show(box, true);
+  }
+
+  function renderFavList(loaded) {
+    var ul = $('favList');
+    ul.innerHTML = '';
+    state.favs.forEach(function (f) {
+      var hit = loaded.filter(function (x) { return x.fav.id === f.id; })[0];
+      var li = document.createElement('li');
+      li.innerHTML = '<div><span class="dot big" style="background:' + f.color + '"></span><span class="place-name">' + esc(f.name) + '</span></div>' +
+        (hit ? '' : '<div class="meta">' + esc(state.favErrors[f.id] || '営業時間を読み込めませんでした') + '</div>') +
+        '<div class="actions">' + (hit ? '<button type="button" class="check">このお店を判定する</button>' : '') +
+        '<button type="button" class="remove">お気に入りから外す</button></div>';
+      if (hit) li.querySelector('.check').addEventListener('click', function () { switchView('searchView'); selectShop(hit.place); window.scrollTo(0, 0); });
+      li.querySelector('.remove').addEventListener('click', function () {
+        state.favs = state.favs.filter(function (x) { return x.id !== f.id; });
+        saveFavs();
+        renderFavView();
+      });
+      ul.appendChild(li);
+    });
+  }
+
+  function switchView(id) {
+    ['searchView', 'favView'].forEach(function (v) { show($(v), v === id); });
+    document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.view === id); });
+    if (id === 'favView') renderFavView();
+  }
+
   // ===== 設定 =====
   // 貼り付けたキーの余計な文字（空白・改行・全角・見えない文字・カギかっこ等）を取り除く
   function cleanKey(s) {
@@ -452,12 +603,15 @@
     });
     $('clearKey').addEventListener('click', function () { localStorage.removeItem(LS.key); location.reload(); });
     $('demoBtn').addEventListener('click', startDemo);
+    document.querySelectorAll('.tab').forEach(function (b) { b.addEventListener('click', function () { switchView(b.dataset.view); }); });
+    $('calPrev').addEventListener('click', function () { var c = state.calMonth; c.m--; if (c.m < 0) { c.m = 11; c.y--; } drawCalendar(state.favLoaded || []); });
+    $('calNext').addEventListener('click', function () { var c = state.calMonth; c.m++; if (c.m > 11) { c.m = 0; c.y++; } drawCalendar(state.favLoaded || []); });
 
     var key = lsGet(LS.key, '');
     if (!key) { openSettings(); return; }
     var cleaned = cleanKey(key);
     if (cleaned !== key) { key = cleaned; lsSet(LS.key, key); } // 以前に保存した余計な文字を取り除く
-    loadMaps(key).then(function (m) { state.maps = m; }, function (e) { showError(e.message || String(e)); });
+    state.mapsReady = loadMaps(key).then(function (m) { state.maps = m; }, function (e) { showError(e.message || String(e)); });
   }
 
   init();
