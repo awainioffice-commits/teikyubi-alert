@@ -32,6 +32,7 @@
       <button id="saveKey" type="button" class="primary">保存</button>
       <button id="clearKey" type="button">キーを消す</button>
     </div>
+    <p class="small">「無駄足を防いだ回数」の記録を <button id="resetSaved" type="button" class="link-btn">0に戻す</button></p>
     <p class="small">キーがまだない場合は <button id="demoBtn" type="button" class="link-btn">サンプルで試す</button>（実際のお店ではなく、動きを確かめるための架空のデータです）</p>
   </section>
 
@@ -43,6 +44,13 @@
   <main id="main">
   <div id="searchView">
     <div id="modeNotice" class="notice hidden"></div>
+
+    <!-- 無駄足を防いだ回数 -->
+    <section id="savedCard" class="saved" aria-live="polite">
+      <span class="saved-label">無駄足を防いだ回数</span>
+      <span>今月 <strong id="savedMonth">0</strong> 回</span>
+      <span>累計 <strong id="savedTotal">0</strong> 回</span>
+    </section>
 
     <!-- 検索 -->
     <form id="searchForm" class="card">
@@ -135,6 +143,7 @@
 
   <script src="hours.js"></script>
   <script src="share.js"></script>
+  <script src="savings.js"></script>
   <script src="sample-data.js"></script>
   <script src="app.js"></script>
 </body>

@@ -19,7 +19,7 @@
   var DEFAULT_EXPANDER = 'https://teikyubi-link.awaini-office.workers.dev/';
 
   var LS = {
-    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', expander: 'teikyubi.expander', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
+    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', expander: 'teikyubi.expander', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort', saved: 'teikyubi.saved'
   };
   function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } }
@@ -300,6 +300,16 @@
     var head = when.isNow ? '' : H.formatJst(when.date, true) + ' の予定 → ';
     if (when.isNow && r.status === 'closed_day') r.title = '今日は定休日です';
     banner.innerHTML = '<strong>' + (r.status === 'open' && !r.closingSoon ? '' : '⚠ ') + esc(head + r.title) + '</strong>' + esc(r.message);
+    // 無駄足を防いだ回数（休み・営業時間外の警告を出したら記録。同じお店は1日1回まで。サンプルは数えない）
+    if (Savings.shouldCount(r.status)) {
+      var note = 'サンプルのお店なので「無駄足を防いだ回数」には数えません';
+      if (!state.demo) {
+        var rec = Savings.record(lsGet(LS.saved, null), p.id, r.status, new Date());
+        if (rec.counted) { lsSet(LS.saved, rec.stats); renderSaved(true); }
+        note = rec.counted ? '「無駄足を防いだ回数」を1回増やしました' : 'このお店は今日すでに「無駄足を防いだ回数」に数えています';
+      }
+      banner.insertAdjacentHTML('beforeend', '<span class="saved-note">' + esc(note) + '</span>');
+    }
     show(banner, true);
 
     // お店の情報
@@ -321,6 +331,14 @@
 
     if (r.status === 'open' && !r.closingSoon) { show($('alts'), false); return; }
     loadAlternatives(p, when);
+  }
+
+  // 「無駄足を防いだ回数」の表示
+  function renderSaved(bump) {
+    var sum = Savings.summary(lsGet(LS.saved, null), new Date());
+    $('savedMonth').textContent = sum.thisMonth;
+    $('savedTotal').textContent = sum.total;
+    if (bump) { var c = $('savedCard'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
   }
 
   // ===== 代わりのお店 =====
@@ -789,6 +807,12 @@
     });
     $('clearKey').addEventListener('click', function () { localStorage.removeItem(LS.key); location.reload(); });
     $('demoBtn').addEventListener('click', startDemo);
+    renderSaved(false);
+    $('resetSaved').addEventListener('click', function () {
+      var b = $('resetSaved');
+      if (!b.dataset.confirm) { b.dataset.confirm = '1'; b.textContent = '本当に0に戻す（もう一度押す）'; return; }
+      localStorage.removeItem(LS.saved); delete b.dataset.confirm; b.textContent = '0に戻しました'; renderSaved(false);
+    });
     document.querySelectorAll('.tab').forEach(function (b) { b.addEventListener('click', function () { switchView(b.dataset.view); }); });
     $('shareBtn').addEventListener('click', openShare);
     window.addEventListener('hashchange', checkIncoming);
