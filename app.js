@@ -15,8 +15,11 @@
     'regularOpeningHours', 'currentOpeningHours', 'googleMapsURI'];
   var FOOD_TYPES = ['restaurant', 'food', 'cafe', 'bar', 'bakery', 'meal_takeaway'];
 
+  // 短いリンク変換サーバー（Cloudflare Worker）のアドレス。作成後にここへ入れると、全端末で設定なしに使える
+  var DEFAULT_EXPANDER = '';
+
   var LS = {
-    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
+    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', expander: 'teikyubi.expander', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
   };
   function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } }
@@ -196,13 +199,50 @@
     resetResult();
     var parsed = Share.parseShared(raw);
     if (parsed.shortOnly) {
-      showError('短いリンク（maps.app.goo.gl）だけでは、お店を読み取れません。Googleマップの「共有」で、店名ごとコピーして貼り付けてください。または店名を入力してください。');
+      var ex = getExpander();
+      if (!ex) {
+        showError('短いリンク（maps.app.goo.gl）だけでは、お店を読み取れません。Googleマップの「共有」で店名ごとコピーして貼り付けるか、店名を入力してください。（「設定」で変換サーバーを登録すると、短いリンクだけでも使えます）');
+        return;
+      }
+      setBusy(true);
+      expandShort(ex, parsed.shortUrl).then(function (longUrl) {
+        setBusy(false);
+        var again = Share.parseShared(longUrl);
+        if (again.query && !again.shortOnly && !again.unreadable) runSearch(again);
+        else showError('このリンクからはお店を読み取れませんでした。店名を入力して検索してください。');
+      }, function (msg) { setBusy(false); showError(msg); });
       return;
     }
     if (parsed.unreadable) {
       showError('このリンクからはお店を読み取れませんでした。店名を入力して検索してください。');
       return;
     }
+    runSearch(parsed);
+  }
+
+  function getExpander() { return lsGet(LS.expander, '') || DEFAULT_EXPANDER; }
+
+  // 短いリンクを、変換サーバーに頼んで長いリンクに戻す
+  function expandShort(base, shortUrl) {
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 10000);
+    return fetch(base + '?url=' + encodeURIComponent(shortUrl), { signal: ctl.signal })
+      .then(function (res) {
+        return res.json().then(function (d) {
+          if (res.ok && d.url) return d.url;
+          throw new Error((d && d.error) || 'error');
+        });
+      })
+      .catch(function (e) {
+        var m = String((e && e.message) || e);
+        throw (m === 'not_short_link')
+          ? 'Googleマップの短いリンクではないようです。店名を入力して検索してください。'
+          : '短いリンクを変換できませんでした（変換サーバーに接続できないか、リンクが古い可能性があります）。店名を入力して検索してください。';
+      })
+      .then(function (v) { clearTimeout(timer); return v; }, function (m) { clearTimeout(timer); throw m; });
+  }
+
+  function runSearch(parsed) {
     var q = parsed.query;
     if (parsed.isShared) $('query').value = q;
     if (state.demo) { renderCandidates(SAMPLE.search); return; }
@@ -611,10 +651,19 @@
   // ?q=… 付きで開かれたら（iPhoneのショートカットなどから）、そのまま検索する
   function checkQueryParam() {
     var q = null;
-    try { q = new URLSearchParams(location.search).get('q'); } catch (e) { q = null; }
+    try {
+      var sp = new URLSearchParams(location.search);
+      q = sp.get('q');
+      if (!q) {
+        var title = sp.get('title') || '', text = sp.get('text') || '', url = sp.get('url') || '';
+        if (title && text.indexOf(title) >= 0) title = '';   // 店名が本文に入っていれば重ねない
+        if (url && text.indexOf(url) >= 0) url = '';
+        q = [title, text, url].filter(Boolean).join(' ') || null;
+      }
+    } catch (e) { q = null; }
     if (!q) return;
     history.replaceState(null, '', location.pathname + location.hash);
-    $('query').value = q.slice(0, 2000);
+    $('query').value = q.replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 2000); // 入力欄は改行を消してしまうため、先に空白にする
     var go = function () { onSearch({ preventDefault: function () {} }); };
     if (state.mapsReady) state.mapsReady.then(go); else go();
   }
@@ -671,6 +720,7 @@
     show($('settings'), true);
     var k = lsGet(LS.key, '');
     $('apiKey').value = k;
+    $('expanderUrl').value = lsGet(LS.expander, '') || DEFAULT_EXPANDER;
     keyMsg(k ? '保存中のキー：' + keyHint(k) + '　パソコンで見たキーの最初と最後の4文字と同じか確かめてください。' : '', false);
   }
 
@@ -722,6 +772,12 @@
 
     $('settingsBtn').addEventListener('click', function () { if ($('settings').classList.contains('hidden')) openSettings(); else show($('settings'), false); });
     $('saveKey').addEventListener('click', function () {
+      var ex = $('expanderUrl').value.trim();
+      if (ex && !/^https:\/\/[^\s]+$/i.test(ex)) {
+        keyMsg('変換サーバーのアドレスは https:// で始まるものを入れてください。', true);
+        return;
+      }
+      if (ex) lsSet(LS.expander, ex.replace(/\/+$/, '') + '/'); else localStorage.removeItem(LS.expander);
       var k = cleanKey($('apiKey').value);
       if (!k) return;
       if (!isValidKey(k)) {

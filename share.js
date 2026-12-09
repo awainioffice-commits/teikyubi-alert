@@ -33,7 +33,10 @@
       }
     });
     if (out.placeName) out.query = out.placeName; // リンク内の店名がいちばん確か
-    if (!out.query && out.lat == null) out.shortOnly = urls.every(function (u) { return SHORT_RE.test(u); });
+    if (!out.query && out.lat == null) {
+      out.shortOnly = urls.every(function (u) { return SHORT_RE.test(u); });
+      if (out.shortOnly) out.shortUrl = urls[0];
+    }
     if (!out.query && out.lat != null) out.query = '店';
     if (!out.query && !out.shortOnly) out.unreadable = true;
     return out;

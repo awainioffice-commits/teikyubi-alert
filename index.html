@@ -25,6 +25,9 @@
     <label for="apiKey">APIキー</label>
     <input id="apiKey" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url" placeholder="AIza から始まる39文字">
     <p id="keyMsg" class="small"></p>
+    <label for="expanderUrl" class="mt">短いリンク変換サーバーのアドレス（任意）</label>
+    <input id="expanderUrl" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" placeholder="https://〇〇.workers.dev/">
+    <p class="small">Googleマップの短いリンク（maps.app.goo.gl/…）だけを貼り付けたときに使います。作り方は README.md を見てください。空のままでも使えます。</p>
     <div class="row">
       <button id="saveKey" type="button" class="primary">保存</button>
       <button id="clearKey" type="button">キーを消す</button>
