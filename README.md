@@ -49,6 +49,15 @@
 - 端末に保存するのはお店のIDと名前だけです（Googleの利用規約で、営業時間などのデータを長く保存することは制限されているため）。営業時間は、カレンダーを開いたときにお店1件につき1回取得します。お気に入りが10件なら10回分の利用回数を使います。
 - お気に入りは端末ごとに保存されます。パソコンとスマホでそろえるには、お気に入り画面の **「ほかの端末に送る」** を押し、表示されたリンクをもう一方の端末で開いて「この端末に追加する」を押します（コピーしてメモやLINEで送る、またはiPhone・MacならAirDropでも送れます）。自動では同期されないので、お気に入りを増やしたらもう一度送ってください。
 
+## お気に入りのお休みのお知らせ
+
+アプリを開くと、お気に入りのうち **今日・明日がお休み（定休日・祝日などの特別なお休み・臨時休業・閉業）** のお店が、画面のいちばん上に赤い枠で出ます。お休みのお店がなければ何も出ません。
+
+- 「カレンダーで見る」でお気に入りカレンダーに移ります。
+- 「今日はもう表示しない」を押すと、その日は出なくなります（翌日にまた出ます）。
+- 無料枠を節約するため、営業時間の確認は **1店につき1日1回** だけです。同じ日に何度アプリを開いても、Googleへの問い合わせは増えません。端末に残すのは「その日にお休みかどうか」の印だけで、翌日には捨てます。
+- アプリを開いたときだけ確認します（アプリを閉じているときに知らせる「プッシュ通知」はありません）。
+
 ## 無駄足を防いだ回数
 
 検索画面の上に「無駄足を防いだ回数（今月／累計）」が出ます。
@@ -148,7 +157,7 @@ Googleマップの短いリンク（maps.app.goo.gl/…）は、iPhoneの「シ�
 
 ## ファイルの中身（開発用メモ）
 
-- `index.html` 画面 / `style.css` 見た目 / `app.js` 検索・表示 / `hours.js` 営業時間の判定 / `share.js` 共有テキストの読み取り / `savings.js` 無駄足を防いだ回数の記録 / `sample-data.js` サンプルデータ
+- `index.html` 画面 / `style.css` 見た目 / `app.js` 検索・表示 / `hours.js` 営業時間の判定 / `share.js` 共有テキストの読み取り / `savings.js` 無駄足を防いだ回数の記録 / `notices.js` お休みのお知らせの判定 / `sample-data.js` サンプルデータ
 - `worker/expand-link.js` 短いリンク変換サーバー（Cloudflare Workers に貼り付けて使う）
-- `tests/` テスト（Node.js があれば `node tests/hours.test.js`、`node tests/share.test.js`、`node tests/savings.test.js`、`node tests/worker.test.mjs`）
+- `tests/` テスト（Node.js があれば `node tests/hours.test.js`、`node tests/share.test.js`、`node tests/savings.test.js`、`node tests/notices.test.js`、`node tests/worker.test.mjs`）
 - 地図とお店の情報は Google Maps JavaScript API の Place クラス（Places API (New) のテキスト検索）を使っています。

@@ -84,3 +84,11 @@ a.btn.primary { background: #1a73e8; color: #fff; }
 .saved.bump { animation: savedBump .8s ease; }
 @keyframes savedBump { 0% { background: #e6f4ea; } 100% { background: #fff; } }
 .saved-note { display: block; font-size: .8rem; margin-top: 6px; opacity: .9; }
+
+/* お気に入りのお休みお知らせ */
+.closed-notice { background: #fdecea; border: 1px solid #f4b4ae; border-radius: 12px; padding: 10px 14px; margin: 12px max(12px, calc((100% - 720px) / 2 + 12px)) 0; font-size: .92rem; }
+.cn-title { font-weight: 700; margin: 0 0 6px; color: #a50e0e; }
+.cn-list { list-style: none; margin: 0; padding: 0; }
+.cn-list li { padding: 3px 0; }
+.cn-tomorrow { color: #b06000; font-weight: 700; }
+.closed-notice .actions { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 8px; }
