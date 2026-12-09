@@ -199,6 +199,10 @@
       showError('短いリンク（maps.app.goo.gl）だけでは、お店を読み取れません。Googleマップの「共有」で、店名ごとコピーして貼り付けてください。または店名を入力してください。');
       return;
     }
+    if (parsed.unreadable) {
+      showError('このリンクからはお店を読み取れませんでした。店名を入力して検索してください。');
+      return;
+    }
     var q = parsed.query;
     if (parsed.isShared) $('query').value = q;
     if (state.demo) { renderCandidates(SAMPLE.search); return; }
@@ -604,6 +608,17 @@
     show(box, true);
   }
 
+  // ?q=… 付きで開かれたら（iPhoneのショートカットなどから）、そのまま検索する
+  function checkQueryParam() {
+    var q = null;
+    try { q = new URLSearchParams(location.search).get('q'); } catch (e) { q = null; }
+    if (!q) return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    $('query').value = q.slice(0, 2000);
+    var go = function () { onSearch({ preventDefault: function () {} }); };
+    if (state.mapsReady) state.mapsReady.then(go); else go();
+  }
+
   // リンクから開いたときの受け取り
   function checkIncoming() {
     var m = location.hash.match(/^#favs=([A-Za-z0-9_-]+)$/);
@@ -730,6 +745,7 @@
     if (cleaned !== key) { key = cleaned; lsSet(LS.key, key); } // 以前に保存した余計な文字を取り除く
     state.mapsReady = loadMaps(key).then(function (m) { state.maps = m; }, function (e) { showError(e.message || String(e)); });
     checkIncoming();
+    checkQueryParam();
   }
 
   init();

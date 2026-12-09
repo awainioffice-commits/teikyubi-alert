@@ -19,4 +19,5 @@ t('!3d!4d形式の座標', () => {
 });
 t('?q= の店名', () => assert.strictEqual(parseShared('https://maps.google.com/?q=%E3%81%99%E3%81%97%E5%87%A6').query, 'すし処'));
 t('?q= の座標', () => { const r = parseShared('https://maps.google.com/?q=35.5,139.5'); assert.strictEqual(r.lat, 35.5); assert.strictEqual(r.query, '店'); });
+t('店名も座標もないリンク', () => assert.ok(parseShared('https://maps.google.com/?cid=123456').unreadable));
 console.log(`\n${n} 件すべて成功`);
