@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var H = window.Hours;
+  var NT = window.Notices;
 
   // ===== 無料枠に収めるための固定ルール =====
   // ・お店の検索は1回につき最大5件（SEARCH_SIZE）
@@ -19,7 +20,8 @@
   var DEFAULT_EXPANDER = 'https://teikyubi-link.awaini-office.workers.dev/';
 
   var LS = {
-    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', expander: 'teikyubi.expander', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort', saved: 'teikyubi.saved'
+    key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', expander: 'teikyubi.expander', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort', saved: 'teikyubi.saved',
+    notice: 'teikyubi.notice', noticeHidden: 'teikyubi.noticeHidden'
   };
   function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } }
@@ -507,8 +509,41 @@
     } else {
       state.favs.push({ id: p.id, name: p.name, color: nextColor(), demo: state.demo || undefined });
       state.favDetails[p.id] = p;
+      recordNotice(state.favs[state.favs.length - 1], p);
     }
     saveFavs();
+    renderNotice();
+  }
+
+  // ===== お気に入りのお休みお知らせ（今日・明日お休みのお店を画面上部に出す） =====
+  // 営業時間の取得はカレンダーと共通（loadFavDetail）。今日すでに判定したお店は取り直さない
+  function noticeCache() { return NT.normalizeCache(lsGet(LS.notice, null), new Date()); }
+  function recordNotice(f, place) {
+    if (!f || !place) return;
+    lsSet(LS.notice, NT.upsert(noticeCache(), NT.entryFromPlace(f.id, place, new Date(), H)));
+  }
+  function checkNotice() {
+    var missing = NT.missingIds(noticeCache(), state.favs.map(function (f) { return f.id; }));
+    var todo = state.favs.filter(function (f) { return missing.indexOf(f.id) >= 0; });
+    renderNotice();
+    if (!todo.length) return;
+    Promise.all(todo.map(function (f) {
+      return loadFavDetail(f).then(function (p) { recordNotice(f, p); });
+    })).then(renderNotice);
+  }
+  function renderNotice() {
+    var box = $('closedNotice');
+    var today = NT.jstDay(new Date());
+    var list = NT.items(noticeCache(), state.favs);
+    if (!list.length || lsGet(LS.noticeHidden, '') === today) { show(box, false); return; }
+    box.innerHTML = '<p class="cn-title">お気に入りのお休みのお知らせ</p><ul class="cn-list">' +
+      list.map(function (x) {
+        return '<li><span class="dot big" style="background:' + x.color + '"></span><span class="place-name">' + esc(x.name) + '</span>　<span class="' + (x.today ? 'st-closed' : 'cn-tomorrow') + '">' + esc(x.text) + '</span></li>';
+      }).join('') + '</ul>' +
+      '<div class="actions"><button type="button" id="noticeCal">カレンダーで見る</button><button type="button" id="noticeHide" class="link-btn">今日はもう表示しない</button></div>';
+    $('noticeCal').addEventListener('click', function () { switchView('favView'); window.scrollTo(0, 0); });
+    $('noticeHide').addEventListener('click', function () { lsSet(LS.noticeHidden, today); show(box, false); });
+    show(box, true);
   }
 
   // お気に入りの営業時間を取得（1店につき1回。この画面を開いている間は覚えておく）
@@ -556,6 +591,8 @@
         (failed ? '（' + failed + '件のお店は営業時間を読み込めませんでした）' : '') +
         '1週間より先は、いつもの定休日から判定しています。';
       state.favLoaded = loaded;
+      loaded.forEach(function (x) { recordNotice(x.fav, x.place); }); // 取得済みの情報でお知らせも最新にする（追加の取得なし）
+      renderNotice();
       drawCalendar(loaded);
       renderFavList(loaded);
       if (state.calSelected) renderDayDetail(state.calSelected, loaded);
@@ -622,6 +659,7 @@
         state.favs = state.favs.filter(function (x) { return x.id !== f.id; });
         saveFavs();
         renderFavView();
+        renderNotice();
       });
       ul.appendChild(li);
     });
@@ -711,6 +749,7 @@
     $('acceptFavs').addEventListener('click', function () {
       fresh.forEach(function (f) { f.color = nextColor(); state.favs.push(f); });
       saveFavs();
+      checkNotice();
       box.innerHTML = '<p>' + fresh.length + ' 件を追加しました。</p>';
       renderFavView();
     });
@@ -820,10 +859,12 @@
     $('calNext').addEventListener('click', function () { var c = state.calMonth; c.m++; if (c.m > 11) { c.m = 0; c.y++; } drawCalendar(state.favLoaded || []); });
 
     var key = lsGet(LS.key, '');
-    if (!key) { openSettings(); checkIncoming(); return; }
+    if (!key) { openSettings(); checkIncoming(); checkNotice(); return; }
     var cleaned = cleanKey(key);
     if (cleaned !== key) { key = cleaned; lsSet(LS.key, key); } // 以前に保存した余計な文字を取り除く
     state.mapsReady = loadMaps(key).then(function (m) { state.maps = m; }, function (e) { showError(e.message || String(e)); });
+    renderNotice();               // 今日すでに判定済みなら、地図の読み込みを待たずにすぐ出す
+    state.mapsReady.then(checkNotice);
     checkIncoming();
     checkQueryParam();
   }

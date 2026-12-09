@@ -36,6 +36,9 @@
     <p class="small">キーがまだない場合は <button id="demoBtn" type="button" class="link-btn">サンプルで試す</button>（実際のお店ではなく、動きを確かめるための架空のデータです）</p>
   </section>
 
+  <!-- お気に入りのお休みお知らせ（今日・明日お休みのお店） -->
+  <section id="closedNotice" class="closed-notice hidden" role="status" aria-live="polite"></section>
+
   <nav class="tabs">
     <button type="button" class="tab active" data-view="searchView">検索</button>
     <button type="button" class="tab" data-view="favView">お気に入りカレンダー</button>
@@ -144,6 +147,7 @@
   <script src="hours.js"></script>
   <script src="share.js"></script>
   <script src="savings.js"></script>
+  <script src="notices.js"></script>
   <script src="sample-data.js"></script>
   <script src="app.js"></script>
 </body>
