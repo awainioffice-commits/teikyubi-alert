@@ -16,7 +16,7 @@
   var FOOD_TYPES = ['restaurant', 'food', 'cafe', 'bar', 'bakery', 'meal_takeaway'];
 
   // 短いリンク変換サーバー（Cloudflare Worker）のアドレス。作成後にここへ入れると、全端末で設定なしに使える
-  var DEFAULT_EXPANDER = '';
+  var DEFAULT_EXPANDER = 'https://teikyubi-link.awaini-office.workers.dev/';
 
   var LS = {
     key: 'teikyubi.apiKey', favs: 'teikyubi.favorites', expander: 'teikyubi.expander', base: 'teikyubi.base', travel: 'teikyubi.travel', dismissed: 'teikyubi.dismissed', sort: 'teikyubi.sort'
