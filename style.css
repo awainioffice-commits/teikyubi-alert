@@ -77,3 +77,10 @@ a.btn.primary { background: #1a73e8; color: #fff; }
 .st-open { color: #137333; }
 .st-unknown { color: #b06000; }
 #shareBox input { margin-top: 8px; font-size: 14px; }
+
+.saved { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; background: #fff; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.06); font-size: .92rem; }
+.saved-label { font-weight: 700; margin-right: auto; }
+.saved strong { font-size: 1.25rem; color: #188038; }
+.saved.bump { animation: savedBump .8s ease; }
+@keyframes savedBump { 0% { background: #e6f4ea; } 100% { background: #fff; } }
+.saved-note { display: block; font-size: .8rem; margin-top: 6px; opacity: .9; }

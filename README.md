@@ -49,6 +49,16 @@
 - 端末に保存するのはお店のIDと名前だけです（Googleの利用規約で、営業時間などのデータを長く保存することは制限されているため）。営業時間は、カレンダーを開いたときにお店1件につき1回取得します。お気に入りが10件なら10回分の利用回数を使います。
 - お気に入りは端末ごとに保存されます。パソコンとスマホでそろえるには、お気に入り画面の **「ほかの端末に送る」** を押し、表示されたリンクをもう一方の端末で開いて「この端末に追加する」を押します（コピーしてメモやLINEで送る、またはiPhone・MacならAirDropでも送れます）。自動では同期されないので、お気に入りを増やしたらもう一度送ってください。
 
+## 無駄足を防いだ回数
+
+検索画面の上に「無駄足を防いだ回数（今月／累計）」が出ます。
+
+- 定休日・営業時間外・臨時休業・閉業の警告（赤い帯）が出たときに1回増えます。
+- 同じお店は1日に1回まで（予定の日時や移動手段を変えて何度見ても増えません）。日本時間の0時で切り替わります。
+- 営業中・まもなく閉店・営業時間の情報なし、サンプルのお店は数えません。
+- 記録はこの端末の中だけに保存されます（ログイン不要。端末ごとに別々に数えます）。Googleへの問い合わせは増えません。
+- 0に戻したいときは「設定」→「0に戻す」を2回押します。
+
 ## 短いリンクだけでも使えるようにする（Cloudflare・無料・最初に一度だけ）
 
 Googleマップの短いリンク（maps.app.goo.gl/…）を元の長いリンクに戻す、小さなサーバーを作ります。無料のCloudflareで動かせます（無料枠は1日10万回までです。クレジットカードは不要です）。
@@ -138,7 +148,7 @@ Googleマップの短いリンク（maps.app.goo.gl/…）は、iPhoneの「シ�
 
 ## ファイルの中身（開発用メモ）
 
-- `index.html` 画面 / `style.css` 見た目 / `app.js` 検索・表示 / `hours.js` 営業時間の判定 / `share.js` 共有テキストの読み取り / `sample-data.js` サンプルデータ
+- `index.html` 画面 / `style.css` 見た目 / `app.js` 検索・表示 / `hours.js` 営業時間の判定 / `share.js` 共有テキストの読み取り / `savings.js` 無駄足を防いだ回数の記録 / `sample-data.js` サンプルデータ
 - `worker/expand-link.js` 短いリンク変換サーバー（Cloudflare Workers に貼り付けて使う）
-- `tests/` テスト（Node.js があれば `node tests/hours.test.js`、`node tests/share.test.js`、`node tests/worker.test.mjs`）
+- `tests/` テスト（Node.js があれば `node tests/hours.test.js`、`node tests/share.test.js`、`node tests/savings.test.js`、`node tests/worker.test.mjs`）
 - 地図とお店の情報は Google Maps JavaScript API の Place クラス（Places API (New) のテキスト検索）を使っています。
